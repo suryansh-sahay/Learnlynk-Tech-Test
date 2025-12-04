@@ -164,4 +164,39 @@ Write **8–12 lines** describing how you would implement a Stripe Checkout flow
 2. Add your Stripe answer at the bottom of this file.  
 3. Share the link.
 
+
 Good luck.
+
+---
+
+## Stripe Answer
+
+To implement a Stripe Checkout flow for an application fee, I would follow this approach:
+
+1. **Create Payment Request**: When a counselor initiates payment for an application, insert a row into the `payment_requests` table with fields: `application_id`, `amount`, `currency`, `status` (set to "pending"), and `created_at`. This creates an audit trail before calling Stripe.
+
+2. **Create Checkout Session**: Call `stripe.checkout.sessions.create()` with the amount, currency, success/cancel URLs, and metadata containing `application_id` and `payment_request_id`. This redirects the user to Stripe's hosted checkout page.
+
+3. **Store Session Data**: Save the returned `checkout_session.id`, `checkout_session.url`, and `checkout_session.expires_at` in the `payment_requests` table. Update the status to "checkout_created" and store the session URL for potential retry scenarios.
+
+4. **Handle Webhooks**: Set up a webhook endpoint to listen for `checkout.session.completed` and `payment_intent.succeeded` events. Verify the webhook signature using `stripe.webhooks.constructEvent()`. When payment succeeds, update the `payment_requests.status` to "completed" and store `payment_intent_id` and `paid_at` timestamp.
+
+5. **Update Application**: In the same webhook transaction, update the `applications` table: set `payment_status` to "paid", `application_fee_paid_at` to the current timestamp, and potentially advance the `stage` to the next step (e.g., from "pending_payment" to "under_review"). This ensures payment confirmation triggers the application workflow progression atomically.
+
+**Error Handling**: For failed payments or expired sessions, listen to `checkout.session.expired` and `payment_intent.payment_failed` events to update `payment_requests.status` to "failed" or "expired", allowing counselors to retry or contact the applicant.
+
+---
+
+## Testing Note
+
+> **Note:** The RLS policies assume `users`, `teams`, and `user_teams` tables exist. For testing purposes, run `backend/helper_tables.sql` before running `rls_policies.sql` to create these supporting tables.
+
+---
+
+## Testing
+
+I tested this locally with a free Supabase account. Created a project, ran the SQL files (`schema.sql`, `helper_tables.sql`, `rls_policies.sql`), added test data, configured the frontend with environment variables, and ran `npm run dev`. 
+
+![Working Dashboard](screenshot-working.png)
+
+Everything works - tasks load and display correctly.

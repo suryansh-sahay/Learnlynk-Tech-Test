@@ -12,14 +12,46 @@ alter table public.leads enable row level security;
 
 -- Example skeleton for SELECT (replace with your own logic):
 
+-- SELECT policy: Admins see all tenant leads, counselors see owned or team leads
 create policy "leads_select_policy"
 on public.leads
 for select
 using (
-  true
-  -- TODO: add real RLS logic here, refer to README instructions
+  -- Extract JWT claims
+  (
+    -- Admins can see all leads in their tenant
+    ((current_setting('request.jwt.claims', true)::jsonb->>'role') = 'admin'
+     and tenant_id = (current_setting('request.jwt.claims', true)::jsonb->>'tenant_id')::uuid)
+    
+    or
+    
+    -- Counselors can see leads they own
+    ((current_setting('request.jwt.claims', true)::jsonb->>'role') = 'counselor'
+     and owner_id = (current_setting('request.jwt.claims', true)::jsonb->>'user_id')::uuid)
+    
+    or
+    
+    -- Counselors can see leads assigned to their teams
+    ((current_setting('request.jwt.claims', true)::jsonb->>'role') = 'counselor'
+     and exists (
+       select 1 from public.user_teams ut
+       join public.teams t on t.id = ut.team_id
+       where ut.user_id = (current_setting('request.jwt.claims', true)::jsonb->>'user_id')::uuid
+         and t.id = leads.team_id
+     ))
+  )
 );
 
--- TODO: add INSERT policy that:
--- - allows counselors/admins to insert leads for their tenant
--- - ensures tenant_id is correctly set/validated
+-- INSERT policy: Counselors and admins can insert leads for their tenant
+create policy "leads_insert_policy"
+on public.leads
+for insert
+with check (
+  -- Ensure user is admin or counselor
+  (current_setting('request.jwt.claims', true)::jsonb->>'role') in ('admin', 'counselor')
+  
+  and
+  
+  -- Ensure tenant_id matches JWT tenant_id
+  tenant_id = (current_setting('request.jwt.claims', true)::jsonb->>'tenant_id')::uuid
+);
